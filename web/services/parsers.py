@@ -77,6 +77,27 @@ class EbvuDocxParser(AbstractParser):
         'Усть-Хантайское': 'ust-hantay',
         'Курейское': 'kurey',
     }
+    column_keys: dict = {
+        'name': 'Наименование',
+        'level': 'УВБ',
+        'outflow': 'Сброс',
+        'spillway': 'Холостой',
+        'inflow': 'Приток',
+    }
+
+    @classmethod
+    def get_columns(cls, header: list[str]) -> dict[str, int]:
+        columns = {}
+
+        for index, title in enumerate(header):
+            title = ' '.join(title.split())
+
+            for field, key in cls.column_keys.items():
+                # startswith, не in: 'Сброс' встречается в 'Холостой сброс'
+                if title.startswith(key):
+                    columns[field] = index
+
+        return columns
 
     @staticmethod
     def parse_level(value: str) -> Optional[float]:
@@ -114,21 +135,28 @@ class EbvuDocxParser(AbstractParser):
             logger.error(f'{cls.__name__} no tables')
             return {}
 
+        rows = doc.tables[0].rows
+        columns = cls.get_columns([cell.text for cell in rows[0].cells])
+
+        if not cls.column_keys.keys() <= columns.keys():
+            logger.error(f'{cls.__name__} unknown table header')
+            return {}
+
         situations = {}
 
-        for row in doc.tables[0].rows[1:]:
+        for row in rows[1:]:
             cells = [cell.text.strip() for cell in row.cells]
 
-            if len(cells) < 6:
+            if len(cells) <= max(columns.values()):
                 continue
 
-            name = cells[0].split('(')[0].strip()
+            name = cells[columns['name']].split('(')[0].strip()
             slug = cls.reservoir_names.get(name)
 
             if slug is None:
                 continue
 
-            level = cls.parse_level(cells[1])
+            level = cls.parse_level(cells[columns['level']])
 
             if level is None:
                 logger.warning(f'{cls.__name__} no level for {name}')
@@ -139,9 +167,9 @@ class EbvuDocxParser(AbstractParser):
                     date=date,
                     level=level,
                     free_capacity=None,
-                    inflow=cls.parse_inflow(cells[5]),
-                    outflow=cls.parse_int(cells[3]),
-                    spillway=cls.parse_int(cells[4]),
+                    inflow=cls.parse_inflow(cells[columns['inflow']]),
+                    outflow=cls.parse_int(cells[columns['outflow']]),
+                    spillway=cls.parse_int(cells[columns['spillway']]),
                 )
             except ValidationError as error:
                 logger.error(f'{cls.__name__} {repr(error)}')
